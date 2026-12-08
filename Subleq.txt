@@ -1,0 +1,317 @@
+main\README.txt
+
+Subleq! Great! Let’s do this!
+
+CASIO sucks ass, but subleq is easy, so it should be fine.
+
+I am going for a 32-bit array with each index pointing to a u8
+
+I want three primitives:
+- Hlt
+- In
+- Out
+
+For In and Out I want String buffers, so that it acts like a real terminal.
+
+And when I go too far right the memory, I wrap around back to the start.
+
+In the end, I want a small cat program to demonstrate it.
+
+I want a public API for small helpers, like subleq for normal, and sub for no jump as well as hlt, in and out, and maybe neg, mul, etc.
+
+EOF
+
+
+
+Subleq\static.prog:
+
+//8-bit memory for showcase and because CASIO has no memory at all!!!
+2^8 => Subleq\bit
+
+//fill with zeros
+fill(0, Subleq\bit) => Subleq\mem
+//if pc+2 is greater than this, we're past the end, so HLT
+Subleq\bit-1 => Subleq\lst
+
+//if written to, HLT
+0 => Subleq\hlt
+//if read from, get one char instead of memory
+1 => Subleq\in
+//if written to, output the result of the current computation
+//keep at zero at all times, due to unexpected behaviour on writing with sub
+2 => Subleq\out
+
+//skip the three primitives to avoid immediate HLT
+3 => Subleq\pc
+//I think I now know why most binaries don’t have primitives in the first few bytes.
+//Exactly so this isn’t needed to be remembered on every new program!
+//Ah well, it’s not like it'll bite me or anything…
+//Addon: it did bite me. And yet I didn’t change a thing, because why would I?!?
+
+EOF
+
+
+
+API\static.prog:
+
+//start writing where the program will start
+//know that the first byte will be at 0x3, because I can’t be f*cked to make it better
+Subleq\pc => API\pc
+
+//primitive helpers (useful)
+Subleq\hlt => API\hlt
+Subleq\in => API\in
+Subleq\out => API\out
+
+EOF
+
+
+
+Subleq\subleq.prog:
+
+Local cont
+
+//initialize
+Subleq\static()
+API\static()
+
+//load program
+SetFolder API
+main\main()
+SetFolder Subleq
+
+//run program until HLT
+While TRUE
+ Subleq\stp() => cont
+ If not(cont)
+ Then
+  Break
+ IfEnd
+WhileEnd
+
+EOF
+
+
+
+Subleq\stp.prog:
+
+Local a, b, c, va, vb, len, out
+
+//At the end of memory: HLT
+If Subleq\pc+2 > Subleq\lst
+Then
+ Return FALSE
+ //Return doesn’t return, it only sets the return value
+ //Why does it not?
+ //NO F*CKING IDEA!
+ //Use goto instead
+ Goto end
+IfEnd
+
+//get the pointers
+//this operation needs 1-indexing, because why wouldn’t it?
+Subleq\mem[1+Subleq\pc] => a
+Subleq\mem[1+Subleq\pc+1] => b
+Subleq\mem[1+Subleq\pc+2] => c
+
+If a=Subleq\in
+Then
+ //get input
+ //needs double \ even though CASIO has no escape sequences
+ //Also, no buffer possible in reasonable O(x)
+ //The calculator itself is fast as hell, but the language it supports is garbage and slow!
+ //WTF?
+ InputStr va, "One char or none for \\0. Please only ASCII!!!", "Input"
+
+ //needing this explicitly is f*cked up!
+ StrLen va, len
+
+ If len=0
+ Then
+  //sentinel for \0
+  //don't know how to represent \n
+  //also, apparently \n would be unnecessary anyways (more on that later)
+  0 => va
+ Else
+  //I don’t feel like implementing ASCII-only. Skip!
+  ChrToNum va, va
+  mod(va, Subleq\bit) => va
+ IfEnd
+Else
+ //get memory a
+ //1-index yet again
+ Subleq\mem[1+a] => va
+IfEnd
+
+//get memory b
+//gosh, I hate 1-indexing
+Subleq\mem[1+b] => vb
+
+//sub
+mod(vb-va, Subleq\bit) => vb
+
+If b=Subleq\out
+Then
+ If vb=0
+ Then
+  //Same as above. help
+  "\\0" => out
+ Else
+  //Skip ASCII here too. Trust the user!
+  //You can trust him more than this language anyways.
+  NumToChr vb, out
+ IfEnd
+ //Print one char, forgetting every previous one
+ //Because apparently implementing a printable String buffer in O(1) was too hard for the language designers, but all of maths was not!
+ //\n is useless then
+ Message out, "Output"
+IfEnd
+
+//Simple HLT mechanism
+If b=Subleq\hlt
+Then
+ Return FALSE
+ //Fake return yet again
+ //Force it
+ Goto end
+IfEnd
+
+//needs to be checked, because writing to out predictably requires out to be zero
+//if not, clearing it would require yet another write, invoking the primitive
+//you could read from it and adjust the number accordingly, but that is just weird.
+//can't find a better way. this is messed up
+If b!=Subleq\out
+Then
+ //please save me from 1-indexing. I'm begging you!
+ vb => Subleq\mem[1+b]
+IfEnd
+
+//leq
+//Ah yes! Pseudo two's-complement even though we’re working with unsigned 8-bit… Awesome!
+If vb=0 or vb>=2^7
+Then
+ c => Subleq\pc
+Else
+ Subleq\pc+3 => Subleq\pc
+IfEnd
+
+Return TRUE
+Lbl end
+
+EOF
+
+
+
+API\subleq.prog(a, b, c):
+
+Local a, b, c
+
+//At the end of memory: panic
+If API\pc+2 > Subleq\lst
+Then
+ PrintNatural "Out of memory", "Panic"
+ Stop
+IfEnd
+
+//more 1-indexing! great!
+a => Subleq\mem[1+API\pc]
+b => Subleq\mem[1+API\pc+1]
+c => Subleq\mem[1+API\pc+2]
+
+API\pc+3 => API\pc
+
+EOF
+
+
+
+API\sub.prog(a, b):
+
+Local a, b
+
+//At the end of memory: panic
+If API\pc+2 > Subleq\lst
+Then
+ PrintNatural "Out of memory", "Panic"
+ Stop
+IfEnd
+
+//who in CASIO even thought 1-indexing would be a good idea?
+//F*ck this shit!
+a => Subleq\mem[1+API\pc]
+b => Subleq\mem[1+API\pc+1]
+
+//go to next no matter the condition
+API\pc+3 => Subleq\mem[1+API\pc+2]
+
+API\pc+3 => API\pc
+
+EOF
+
+
+
+main\main.prog:
+
+Local nul, pos, neg, t1, t2, t3
+
+//few db helpers
+// need to be after both primitives AND first instruction
+6 => nul
+7 => pos
+8 => neg
+9 => t1
+10 => t2
+11 => t3
+
+//noop/jump over db
+subleq(nul, nul, 12)
+
+//db init, this is memory NOT instructions
+//to be exact, this is 6 to 11, being nul to t3
+//no, the reason I am not documenting this is not because I will most definitely forget, why are you thinking that?
+subleq(0, 1, 255)
+subleq(0, 0, 0)
+
+//small example: one char cat program
+
+//get positive 'in' to t2 via t1
+sub(in, t1)
+sub(t1, t2)
+
+//print 't2' correctly via t3
+sub(t2, t3)
+sub(t3, out)
+
+//simple, yet effective hlt
+sub(hlt, hlt)
+
+//The actual Subleq itself was too easy…
+
+EOF
+
+
+
+main\README_v2.txt
+
+Subleq! Great! Let’s do this!
+
+CASIO sucks ass, but subleq is easy, so it should be fine. // Addon: It was not, I did it anyways because I hate myself!
+
+I am going for a 32-bit array with each index pointing to a u8 // Addon: 8-bit only, because 16 alone is too much for this crap to handle (Why CASIO? Why?)
+
+I want three primitives:
+- Hlt
+- In
+- Out
+// Addon: All done
+
+For In and Out I want String buffers, so that it acts like a real terminal. // Addon: Yeah, not gonna happen. Not without waiting 8 hours per character. Also 8-bit makes this unusable anyways.
+
+And when I go too far right the memory, I wrap around back to the start. // Addon: Actually, panicking is better and more predictable.
+
+In the end, I want a small cat program to demonstrate it. // Addon: That actually did work… weird.
+
+I want a public API for small helpers, like subleq for normal, and sub for no jump /* Addon: Done */ as well as hlt, in and out, and maybe neg, mul, etc. // Addon: Couldn’t for the life of me figure out, how to start with these. Also, who do you think I am, trying to throw my sanity out the window?!?
+
+// Addon: It is done! Well… partially. But it’s alright, and I will NEVER touch it again! F*ck you CASIO!
+
+EOF
